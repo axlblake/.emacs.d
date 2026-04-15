@@ -8,9 +8,6 @@
 (defvar cfg/default-font-size 140)
 (defvar cfg/default-variable-font-size 140)
 
-;; Frame transparency
-(defvar cfg/frame-transparency '(97 . 97))
-
 (setq history-length 300)
 (put 'minibuffer-history 'history-length 100)
 (put 'kill-ring 'history-length 100)
@@ -47,6 +44,76 @@
         native-comp-deferred-compilation t
         native-comp-speed 2))
 
+;; Throttle eldoc to reduce LSP requests
+(setq eldoc-idle-delay 0.5
+      eldoc-echo-area-use-multiline-p nil)  ; single line in echo area
+
+;; Flymake performance tuning
+(setq flymake-no-changes-timeout 0.5)  ; wait before running checkers
+
+;; Increase read chunk size for LSP (default 4096 is too small)
+(setq read-process-output-max (* 1024 1024))  ; 1MB
+
+;; Disable adaptive read buffering for consistent performance
+(setq process-adaptive-read-buffering nil)
+
+;; JIT lock - defer fontification while scrolling
+(setq jit-lock-defer-time 0)
+
+;; Font lock - don't fontify huge regions at once
+(setq jit-lock-chunk-size 1000)
+
+;; Limit font-lock decoration (nil=default, 1=minimum, 2=some, 3=max)
+;; Keep at default (nil) for full highlighting, set to 2 if you want faster
+;; (setq font-lock-maximum-decoration 2)
+
+;; Improve long line handling
+(setq-default bidi-paragraph-direction 'left-to-right)
+(setq long-line-threshold 1000
+      large-hscroll-threshold 1000
+      syntax-wholeline-max 1000)
+
+(defvar cfg/hook-profile-results nil
+  "Stores timing results from hook profiling.")
+
+(defun cfg/profile-hooks (hook-var)
+  "Profile all functions in HOOK-VAR and display timing results."
+  (interactive
+   (list (intern (completing-read "Hook to profile: "
+                                  (let (hooks)
+                                    (mapatoms (lambda (sym)
+                                                (when (and (boundp sym)
+                                                           (string-suffix-p "-hook" (symbol-name sym)))
+                                                  (push (symbol-name sym) hooks))))
+                                    hooks)))))
+  (setq cfg/hook-profile-results nil)
+  (let ((hooks (symbol-value hook-var)))
+    (dolist (fn (if (listp hooks) hooks (list hooks)))
+      (when (functionp fn)
+        (let* ((start (float-time))
+               (_ (ignore-errors (funcall fn)))
+               (elapsed (* 1000 (- (float-time) start))))
+          (push (cons fn elapsed) cfg/hook-profile-results)))))
+  (with-current-buffer (get-buffer-create "*Hook Profile*")
+    (erase-buffer)
+    (insert (format "Hook profile for: %s\n\n" hook-var))
+    (insert "Function                                    Time (ms)\n")
+    (insert "--------------------------------------------\n")
+    (dolist (result (sort cfg/hook-profile-results
+                          (lambda (a b) (> (cdr a) (cdr b)))))
+      (insert (format "%-42s %8.2f\n"
+                      (truncate-string-to-width (symbol-name (car result)) 42)
+                      (cdr result))))
+    (insert "--------------------------------------------\n")
+    (insert (format "%-42s %8.2f\n" "TOTAL"
+                    (apply #'+ (mapcar #'cdr cfg/hook-profile-results))))
+    (display-buffer (current-buffer))))
+
+(defun cfg/profile-python-hooks ()
+  "Profile python-mode-hook specifically."
+  (interactive)
+  (cfg/profile-hooks 'python-mode-hook))
+
 (use-package exec-path-from-shell
   :ensure t
   :if (memq window-system '(mac ns))
@@ -72,8 +139,8 @@
 (setq ad-redefinition-action 'accept)
 
 (when (eq window-system 'pgtk)
-  ;; Improve responsiveness
-  (setq pgtk-wait-for-event-timeout 0.001)
+  ;; Improve responsiveness (0.001 was too aggressive, caused CPU spinning)
+  (setq pgtk-wait-for-event-timeout 0.01)
 
   ;; Clipboard
   (setq select-enable-clipboard t
@@ -83,8 +150,10 @@
   (setq default-frame-alist
         (assq-delete-all 'alpha default-frame-alist))
 
-  ;; Better scrolling
-  (pixel-scroll-precision-mode 1))
+  ;; pixel-scroll-precision-mode disabled - can cause input latency on some systems
+  ;; Uncomment if scrolling feels choppy without it:
+  ;; (pixel-scroll-precision-mode 1)
+  )
 
 (use-package page-break-lines)
 (use-package nerd-icons)
@@ -112,10 +181,13 @@
 
 (column-number-mode)
 (global-display-line-numbers-mode t)
-(global-visual-line-mode t)
-;; Set frame transparency
-(set-frame-parameter (selected-frame) 'alpha cfg/frame-transparency)
-(add-to-list 'default-frame-alist `(alpha . ,cfg/frame-transparency))
+(setq display-line-numbers-type t)  ; absolute numbers (faster than 'relative)
+
+;; visual-line-mode only where needed (not globally - causes slowdown)
+(dolist (mode '(org-mode-hook
+                markdown-mode-hook
+                text-mode-hook))
+  (add-hook mode #'visual-line-mode))
 
 ;; Set frame fulscreen
 (set-frame-parameter (selected-frame) 'fullscreen 'maximized)
@@ -137,7 +209,23 @@
 
 (setq split-width-threshold 9999) ;; Horizontal split by default
 
+;; Auto-revert with performance tuning
 (global-auto-revert-mode t)
+(setq auto-revert-interval 5           ; check every 5 seconds (reduced overhead)
+      auto-revert-verbose nil          ; don't spam messages
+      auto-revert-use-notify t         ; use file notifications when available
+      auto-revert-avoid-polling t)     ; prefer notifications over polling
+
+;; Savehist - persist minibuffer history across sessions
+(savehist-mode 1)
+(setq savehist-additional-variables
+      '(search-ring regexp-search-ring kill-ring))
+
+;; Recentf - track recent files (used by projectile)
+(recentf-mode 1)
+(setq recentf-max-saved-items 100      ; don't track too many
+      recentf-max-menu-items 15
+      recentf-auto-cleanup 'never)     ; clean up handled by savehist
 
 (set-face-attribute 'default nil :font "Fira Code Retina" :height cfg/default-font-size)
 
@@ -192,30 +280,40 @@
   :config
   (counsel-mode 1))
 
-(use-package tab-bar
-  :ensure nil
-  :config
-  (setq tab-bar-show 1
-        tab-bar-close-button-show nil
-        tab-bar-tab-hints t
-        tab-bar-new-tab-choice "*dashboard*")
-  (tab-bar-mode 1)
-  ;; Eyebrowse-style keybindings under C-c w
-  (global-set-key (kbd "C-c w c") #'tab-bar-new-tab)
-  (global-set-key (kbd "C-c w k") #'tab-bar-close-tab)
-  (global-set-key (kbd "C-c w n") #'tab-bar-switch-to-next-tab)
-  (global-set-key (kbd "C-c w p") #'tab-bar-switch-to-prev-tab)
-  (global-set-key (kbd "C-c w r") #'tab-bar-rename-tab)
-  (global-set-key (kbd "C-c w s") #'tab-bar-switch-to-tab)
-  ;; Also keep arrow key bindings
-  (global-set-key (kbd "C-c <left>") #'tab-bar-switch-to-prev-tab)
-  (global-set-key (kbd "C-c <right>") #'tab-bar-switch-to-next-tab)
-  ;; Number keys for quick tab switching
-  (global-set-key (kbd "C-c w 1") (lambda () (interactive) (tab-bar-select-tab 1)))
-  (global-set-key (kbd "C-c w 2") (lambda () (interactive) (tab-bar-select-tab 2)))
-  (global-set-key (kbd "C-c w 3") (lambda () (interactive) (tab-bar-select-tab 3)))
-  (global-set-key (kbd "C-c w 4") (lambda () (interactive) (tab-bar-select-tab 4)))
-  (global-set-key (kbd "C-c w 5") (lambda () (interactive) (tab-bar-select-tab 5))))
+;; Tab-bar settings (built-in Emacs 27+)
+(setq tab-bar-show 1
+      tab-bar-close-button-show nil
+      tab-bar-tab-hints t
+      tab-bar-new-tab-choice "*dashboard*"
+      tab-bar-tab-name-function
+      (lambda ()
+        (if (and (fboundp 'projectile-project-name)
+                 (projectile-project-p))
+            (projectile-project-name)
+          (buffer-name))))
+(tab-bar-mode 1)
+
+;; Define C-c w prefix keymap for tab operations
+(define-prefix-command 'cfg/tab-bar-map)
+(global-set-key (kbd "C-c w") 'cfg/tab-bar-map)
+
+;; Eyebrowse-style keybindings under C-c w
+(define-key cfg/tab-bar-map (kbd "c") #'tab-bar-new-tab)
+(define-key cfg/tab-bar-map (kbd "k") #'tab-bar-close-tab)
+(define-key cfg/tab-bar-map (kbd "n") #'tab-bar-switch-to-next-tab)
+(define-key cfg/tab-bar-map (kbd "p") #'tab-bar-switch-to-prev-tab)
+(define-key cfg/tab-bar-map (kbd "r") #'tab-bar-rename-tab)
+(define-key cfg/tab-bar-map (kbd "s") #'tab-bar-switch-to-tab)
+;; Number keys for quick tab switching
+(define-key cfg/tab-bar-map (kbd "1") (lambda () (interactive) (tab-bar-select-tab 1)))
+(define-key cfg/tab-bar-map (kbd "2") (lambda () (interactive) (tab-bar-select-tab 2)))
+(define-key cfg/tab-bar-map (kbd "3") (lambda () (interactive) (tab-bar-select-tab 3)))
+(define-key cfg/tab-bar-map (kbd "4") (lambda () (interactive) (tab-bar-select-tab 4)))
+(define-key cfg/tab-bar-map (kbd "5") (lambda () (interactive) (tab-bar-select-tab 5)))
+
+;; Arrow key bindings
+(global-set-key (kbd "C-c <left>") #'tab-bar-switch-to-prev-tab)
+(global-set-key (kbd "C-c <right>") #'tab-bar-switch-to-next-tab)
 
 (use-package helpful
   :custom
@@ -228,27 +326,6 @@
   ([remap describe-key] . helpful-key))
 
 (use-package hydra)
-
-(use-package highlight-indent-guides
-:hook ((prog-mode text-mode conf-mode) . highlight-indent-guides-mode)
-:init
-(setq highlight-indent-guides-method 'character)
-:config
-(defun +indent-guides-init-faces-h (&rest _)
-  (when (display-graphic-p)
-    (highlight-indent-guides-auto-set-faces)))
-
-;; HACK `highlight-indent-guides' calculates its faces from the current theme,
-;;      but is unable to do so properly in terminal Emacs, where it only has
-;;      access to 256 colors. So if the user uses a daemon we must wait for
-;;      the first graphical frame to be available to do.
-(add-hook 'doom-load-theme-hook #'+indent-guides-init-faces-h)
-;; `highlight-indent-guides' breaks when `org-indent-mode' is active
-(add-hook 'org-mode-local-vars-hook
-  (defun +indent-guides-disable-maybe-h ()
-    (and highlight-indent-guides-mode
-         (bound-and-true-p org-indent-mode)
-         (highlight-indent-guides-mode -1)))))
 
 (use-package ace-window
   :init
@@ -422,12 +499,29 @@
             (org-redisplay-inline-images))))
 (setq org-image-actual-width (/ (display-pixel-width) 2))
 
+;; Reveal folded content when navigating from magit, ediff, xref, etc.
+(defun cfg/org-reveal-on-jump ()
+  "Reveal org context at point after navigation."
+  (when (derived-mode-p 'org-mode)
+    (org-reveal '(4))))  ; Reveal with context
+
+(add-hook 'xref-after-jump-hook #'cfg/org-reveal-on-jump)
+(add-hook 'imenu-after-jump-hook #'cfg/org-reveal-on-jump)
+
+;; Also reveal when switching to buffer from other tools
+(advice-add 'pop-to-buffer :after
+            (lambda (&rest _) (cfg/org-reveal-on-jump)))
+(advice-add 'switch-to-buffer :after
+            (lambda (&rest _) (cfg/org-reveal-on-jump)))
+
 (use-package org-superstar
   :after org
   :hook (org-mode . org-superstar-mode)
   :custom
   (org-superstar-headline-bullets-list '("◉" "○" "●" "○" "●"))
-  (org-superstar-prettify-item-bullets nil))
+  (org-superstar-prettify-item-bullets nil)
+  (org-superstar-leading-bullet ?\s)
+  (org-hide-leading-stars t))
 
 (defun cfg/org-mode-visual-fill ()
   (setq visual-fill-column-width 100
@@ -586,7 +680,9 @@
     (defun cfg/pyvenv-autoload ()
       "Automatically activate python3.13 venv if not already active."
       (unless pyvenv-virtual-env
-        (pyvenv-workon "python3.13"))))
+        (pyvenv-workon "python3.13")))
+    ;; Add to python-mode-hook with high priority (depth -10 runs early)
+    (add-hook 'python-mode-hook #'cfg/pyvenv-autoload -10))
 
 (with-eval-after-load 'projectile
   (defvar start-file-path (concat (projectile-project-root) "app.py")
@@ -643,8 +739,8 @@
 (use-package company
   :hook (after-init . global-company-mode)
   :custom
-  (company-minimum-prefix-length 1)
-  (company-idle-delay 0.1))
+  (company-minimum-prefix-length 2)  ; wait for 2 chars before completing
+  (company-idle-delay 0.5))          ; 500ms delay reduces LSP spam further
 
 (use-package company-box
   :hook (company-mode . company-box-mode))
@@ -796,7 +892,10 @@
   ;; autosave the undo-tree history
   (setq undo-tree-history-directory-alist
         `((".*" . ,temporary-file-directory)))
-  (setq undo-tree-auto-save-history t)
+  (setq undo-tree-auto-save-history t
+        undo-tree-enable-undo-in-region nil  ; faster, disable undo-in-region
+        undo-tree-visualizer-timestamps t
+        undo-tree-visualizer-diff nil)       ; diff slows visualizer
   (global-undo-tree-mode +1))
 
 (use-package pomidor
@@ -834,13 +933,16 @@
 
 (use-package eglot
   :ensure nil  ; built-in
-  :hook ((python-mode . eglot-ensure)
-         (rust-mode . eglot-ensure)
+  :hook ((rust-mode . eglot-ensure)
          (js-mode . eglot-ensure)
          (typescript-mode . eglot-ensure)
          (vue-mode . eglot-ensure))
+  :init
+  ;; For Python, delay eglot-ensure to run after pyvenv activates
+  (add-hook 'python-mode-hook #'eglot-ensure 10)
   :bind (:map eglot-mode-map
-         ("C-c c d" . xref-find-definitions)
+         ("C-c c g" . xref-find-definitions)
+         ("C-c c b" . xref-go-back)
          ("C-c c r" . xref-find-references)
          ("C-c c R" . eglot-rename)
          ("C-c c a" . eglot-code-actions)
@@ -851,14 +953,38 @@
   :config
   (setq eglot-autoshutdown t
         eglot-events-buffer-size 0
-        eglot-sync-connect nil)
-  ;; Server programs
-  (add-to-list 'eglot-server-programs '(python-mode . ("pylsp")))
+        eglot-sync-connect nil
+        eglot-send-changes-idle-time 1.0  ; debounce edits sent to LSP (longer = less lag)
+        eglot-extend-to-xref nil)         ; don't extend eglot to referenced files
+  ;; Disable pylsp linters in favor of ruff (via flymake-ruff)
+  ;; Use a function for workspace configuration (required for proper LSP delivery)
+  (defun cfg/eglot-workspace-config (server)
+    "Return workspace configuration for eglot SERVER."
+    (let ((modes (eglot--major-modes server)))
+      (when (or (memq 'python-mode modes)
+                (memq 'python-ts-mode modes))
+        (list :pylsp
+              (list :plugins
+                    (list :pycodestyle (list :enabled :json-false)
+                          :pyflakes (list :enabled :json-false)
+                          :mccabe (list :enabled :json-false)
+                          :pydocstyle (list :enabled :json-false)
+                          :autopep8 (list :enabled :json-false)
+                          :yapf (list :enabled :json-false)))))))
+  (setq-default eglot-workspace-configuration #'cfg/eglot-workspace-config)
+  ;; Reduce LSP logging overhead
+  (fset #'jsonrpc--log-event #'ignore)
+  ;; Server programs - use absolute path to pylsp from default virtualenv
+  (add-to-list 'eglot-server-programs
+               `(python-mode . (,(expand-file-name "~/.virtualenvs/python3.13/bin/pylsp"))))
   (add-to-list 'eglot-server-programs '(rust-mode . ("rust-analyzer"))))
 
 (use-package flymake-ruff
   :ensure t
-  :hook (eglot-managed-mode . flymake-ruff-load))
+  :hook (eglot-managed-mode . flymake-ruff-load)
+  :config
+  (setq flymake-ruff-program-args
+        `("--config" ,(expand-file-name "~/.config/ruff/ruff.toml"))))
 
 (use-package vterm
   :commands vterm
@@ -866,7 +992,7 @@
   :config
   (setq vterm-always-compile-module t
         vterm-max-scrollback 10000
-        vterm-timer-delay 0.01
+        vterm-timer-delay 0.1  ; 0.01 was too fast, caused CPU overhead
         term-prompt-regexp "^[^#$%>\n]*[#$%>] *")
   ;; Wayland/pgtk optimization
   (when (eq window-system 'pgtk)
@@ -1035,25 +1161,26 @@ If popup is focused, delete it."
 ;; Yes Or No y-or-p
  (defalias 'yes-or-no-p 'y-or-n-p)
 
- ;; Whitespace mode only for python-mode (add others if you need)
+ ;; Use M-x whitespace-mode to toggle manually when needed
  (defun whitespace-mode-enable()
    (whitespace-mode t))
-
  (add-hook 'java-mode-hook 'whitespace-mode-enable)
  (add-hook 'python-mode-hook 'whitespace-mode-enable)
  (add-hook 'rust-mode-hook 'whitespace-mode-enable)
  (add-hook 'js-mode-hook 'whitespace-mode-enable)
 
- ;; Delete highlighted text on input
+ ;;Delete highlighted text on input
  (delete-selection-mode 1)
 
  ;; Electric pair mode (parenthesis)
  (electric-pair-mode 1)
 
- ;; So-long
- (if (version<= "27.1" emacs-version)
-     (global-so-long-mode 1)
-     (setq bidi-inhibit-bpa t))
+ ;; So-long mode for files with long lines
+ (when (version<= "27.1" emacs-version)
+   (global-so-long-mode 1))
+
+ ;; Bidirectional text - disable expensive bracket algorithm
+ (setq bidi-inhibit-bpa t)
 
 ;; dap additional
 (dap-register-debug-template "Docker Debug"

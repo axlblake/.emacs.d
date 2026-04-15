@@ -32,3 +32,13 @@
 (when (featurep 'native-compile)
   (setq native-comp-async-report-warnings-errors 'silent
         native-comp-deferred-compilation t))
+
+;; Reduce cursor rendering overhead
+(setq-default cursor-in-non-selected-windows nil)
+(setq highlight-nonselected-windows nil)
+
+;; Disable cursor blinking (saves CPU cycles)
+(blink-cursor-mode -1)
+
+;; Don't ping random machines
+(setq ffap-machine-p-known 'reject)
