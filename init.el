@@ -1,5 +1,9 @@
 ;; NOTE: init.el is now generated from README.org.  Please edit that file
 ;;       in Emacs and init.el will be generated automatically!
+
+;; Org directory path
+(defvar cfg/org-directory (expand-file-name "~/Dropbox/org_files/"))
+
 ;; Font size
 (defvar cfg/default-font-size 140)
 (defvar cfg/default-variable-font-size 140)
@@ -30,12 +34,18 @@
 (require 'use-package)
 (setq use-package-always-ensure t)
 
-(use-package auto-package-update
+(use-package gcmh
   :ensure t
+  :init
+  (setq gcmh-idle-delay 'auto
+        gcmh-high-cons-threshold (* 128 1024 1024))
   :config
-  (setq auto-package-update-delete-old-versions t
-        auto-package-update-interval 30)
-  (auto-package-update-maybe))
+  (gcmh-mode 1))
+
+(when (featurep 'native-compile)
+  (setq native-comp-async-report-warnings-errors 'silent
+        native-comp-deferred-compilation t
+        native-comp-speed 2))
 
 (use-package exec-path-from-shell
   :ensure t
@@ -61,41 +71,37 @@
 
 (setq ad-redefinition-action 'accept)
 
+(when (eq window-system 'pgtk)
+  ;; Improve responsiveness
+  (setq pgtk-wait-for-event-timeout 0.001)
+
+  ;; Clipboard
+  (setq select-enable-clipboard t
+        select-enable-primary t)
+
+  ;; Disable alpha transparency (causes issues with Nvidia)
+  (setq default-frame-alist
+        (assq-delete-all 'alpha default-frame-alist))
+
+  ;; Better scrolling
+  (pixel-scroll-precision-mode 1))
+
 (use-package page-break-lines)
-(use-package all-the-icons
-  :config
-  '(lsp-treemacs-theme "all-the-icons"))
 (use-package nerd-icons)
 
 (let ((font-dest (cl-case window-system
-                 (x  (concat (or (getenv "XDG_DATA_HOME") ;; Default Linux install directories
-                                 (concat (getenv "HOME") "/.local/share"))
-                             "/fonts/"))
-                 (mac (concat (getenv "HOME") "/Library/Fonts/" ))
-                 (ns (concat (getenv "HOME") "/Library/Fonts/" )))))
-(unless (file-exists-p (concat font-dest "all-the-icons.ttf"))
-  (all-the-icons-install-fonts))
-(unless (file-exists-p (concat font-dest "NFM.ttf"))
-  (nerd-icons-install-fonts)))
+                   ((x pgtk) (concat (or (getenv "XDG_DATA_HOME")
+                                         (expand-file-name "~/.local/share"))
+                                     "/fonts/"))
+                   ((mac ns) (expand-file-name "~/Library/Fonts/")))))
+  (when font-dest
+    (unless (file-exists-p (concat font-dest "NFM.ttf"))
+      (nerd-icons-install-fonts t))))
 
 (use-package dashboard
   :ensure t
   :config
   (dashboard-setup-startup-hook))
-
-(setq dashboard-items '((recents  . 5)
-                        (bookmarks . 5)
-                        (projects . 5)
-                        (agenda . 5)
-                        (registers . 5)))
-
-(setq dashboard-startup-banner 'logo)
-(setq dashboard-set-heading-icons t)
-(setq dashboard-set-file-icons t)
-(setq dashboard-center-content t)
-(setq dashboard-set-footer nil)
-
-;; (setq inhibit-startup-message t)
 
 (scroll-bar-mode -1)        ; Disable visible scrollbar
 (tool-bar-mode -1)          ; Disable the toolbar
@@ -186,18 +192,30 @@
   :config
   (counsel-mode 1))
 
-;; Counsel should remeber last M-x commands (make it smarter)
-(use-package smex)
-
-(setq tab-bar-mode t)
-  (setq tab-bar-show nil)
-  ;; (setq tab-bar-new-tab-choice "*dashboard*")
-;; Rebind C-x t to C-x w for similar and convenient work with eyebrowse's C-c w
-(global-unset-key (kbd "C-x t"))
-(define-key ctl-x-map "w" tab-prefix-map)
-;; Also, set C-c arrow to switch between tabs
-(global-set-key (kbd "C-c <left>") 'tab-bar-switch-to-prev-tab)
-(global-set-key (kbd "C-c <right>") 'tab-bar-switch-to-next-tab)
+(use-package tab-bar
+  :ensure nil
+  :config
+  (setq tab-bar-show 1
+        tab-bar-close-button-show nil
+        tab-bar-tab-hints t
+        tab-bar-new-tab-choice "*dashboard*")
+  (tab-bar-mode 1)
+  ;; Eyebrowse-style keybindings under C-c w
+  (global-set-key (kbd "C-c w c") #'tab-bar-new-tab)
+  (global-set-key (kbd "C-c w k") #'tab-bar-close-tab)
+  (global-set-key (kbd "C-c w n") #'tab-bar-switch-to-next-tab)
+  (global-set-key (kbd "C-c w p") #'tab-bar-switch-to-prev-tab)
+  (global-set-key (kbd "C-c w r") #'tab-bar-rename-tab)
+  (global-set-key (kbd "C-c w s") #'tab-bar-switch-to-tab)
+  ;; Also keep arrow key bindings
+  (global-set-key (kbd "C-c <left>") #'tab-bar-switch-to-prev-tab)
+  (global-set-key (kbd "C-c <right>") #'tab-bar-switch-to-next-tab)
+  ;; Number keys for quick tab switching
+  (global-set-key (kbd "C-c w 1") (lambda () (interactive) (tab-bar-select-tab 1)))
+  (global-set-key (kbd "C-c w 2") (lambda () (interactive) (tab-bar-select-tab 2)))
+  (global-set-key (kbd "C-c w 3") (lambda () (interactive) (tab-bar-select-tab 3)))
+  (global-set-key (kbd "C-c w 4") (lambda () (interactive) (tab-bar-select-tab 4)))
+  (global-set-key (kbd "C-c w 5") (lambda () (interactive) (tab-bar-select-tab 5))))
 
 (use-package helpful
   :custom
@@ -273,27 +291,6 @@
   (set-face-attribute 'org-special-keyword nil :inherit '(font-lock-comment-face fixed-pitch))
   (set-face-attribute 'org-meta-line nil :inherit '(font-lock-comment-face fixed-pitch))
   (set-face-attribute 'org-checkbox nil :inherit 'fixed-pitch))
-
-;; (add-hook 'org-mode-hook (lambda ()
-;;                            "Beautify Org Checkbox Symbol"
-;;                            (push '("[ ]" .  "☐") prettify-symbols-alist)
-;;                            (push '("[X]" . "☑" ) prettify-symbols-alist)
-;;                            (push '("[-]" . "❍" ) prettify-symbols-alist)
-;;                            (prettify-symbols-mode)))
-
-;; (defface org-checkbox-done-text
-;;   '((t (:foreground "#71696A" :strike-through t)))
-;;   "Face for the text part of a checked org-mode checkbox.")
-
-;; (font-lock-add-keywords
-;;  'org-mode
-;;  `(("^[ \t]*\\(?:[-+*]\\|[0-9]+[).]\\)[ \t]+\\(\\(?:\\[@\\(?:start:\\)?[0-9]+\\][ \t]*\\)?\\[\\(?:X\\|\\([0-9]+\\)/\\2\\)\\][^\n]*\n\\)"
-;;     1 'org-checkbox-done-text prepend))
-;;  'append)
-;; Replace list hyphen with dot
-;; (font-lock-add-keywords 'org-mode
-;;                         '(("^ *\\([-]\\) "
-;;                            (0 (prog1 () (compose-region (match-beginning 1) (match-end 1) "•"))))))
 
 (defun cfg/org-mode-setup ()
   (org-indent-mode)
@@ -389,27 +386,27 @@
 
   (setq org-capture-templates
     `(("t" "Tasks / Projects")
-      ("tt" "Task" entry (file+olp "~/Dropbox/org_files/tasks.org" "Inbox")
+      ("tt" "Task" entry (file+olp ,(concat cfg/org-directory "tasks.org") "Inbox")
            "* TODO %?\n  %U\n  %a\n  %i" :empty-lines 1)
 
       ("j" "Journal Entries")
       ("jj" "Journal" entry
-           (file+olp+datetree "~/Dropbox/org_files/journal.org")
+           (file+olp+datetree ,(concat cfg/org-directory "journal.org"))
            "\n* %<%I:%M %p> - Journal :journal:\n\n%?\n\n"
            :clock-in :clock-resume
            :empty-lines 1)
       ("jm" "Meeting" entry
-           (file+olp+datetree "~/Dropbox/org_files/journal.org")
+           (file+olp+datetree ,(concat cfg/org-directory "journal.org"))
            "* %<%I:%M %p> - %a :meetings:\n\n%?\n\n"
            :clock-in :clock-resume
            :empty-lines 1)
 
       ("w" "Workflows")
-      ("we" "Checking Email" entry (file+olp+datetree "~/Dropbox/org_files/journal.org")
+      ("we" "Checking Email" entry (file+olp+datetree ,(concat cfg/org-directory "journal.org"))
            "* Checking Email :email:\n\n%?" :clock-in :clock-resume :empty-lines 1)
 
       ("m" "Metrics Capture")
-      ("mw" "Weight" table-line (file+headline "~/Dropbox/org_files/metrics.org" "Weight")
+      ("mw" "Weight" table-line (file+headline ,(concat cfg/org-directory "metrics.org") "Weight")
        "| %U | %^{Weight} | %^{Notes} |" :kill-buffer t)))
 
   (define-key global-map (kbd "C-c j")
@@ -425,11 +422,12 @@
             (org-redisplay-inline-images))))
 (setq org-image-actual-width (/ (display-pixel-width) 2))
 
-(use-package org-bullets
+(use-package org-superstar
   :after org
-  :hook (org-mode . org-bullets-mode)
+  :hook (org-mode . org-superstar-mode)
   :custom
-  (org-bullets-bullet-list '("◉" "○" "●" "○" "●" "○" "●")))
+  (org-superstar-headline-bullets-list '("◉" "○" "●" "○" "●"))
+  (org-superstar-prettify-item-bullets nil))
 
 (defun cfg/org-mode-visual-fill ()
   (setq visual-fill-column-width 100
@@ -486,7 +484,7 @@
 (use-package org-roam
   :ensure t
   :custom
-  (org-roam-directory "~/Dropbox/org_files/org_roam")
+  (org-roam-directory (concat cfg/org-directory "org_roam"))
   (org-roam-completion-everywhere t)
   :bind (("C-c n l" . org-roam-buffer-toggle)
          ("C-c n f" . org-roam-node-find)
@@ -497,58 +495,6 @@
   (org-roam-setup))
 
 (use-package ob-async)
-
-(use-package lsp-mode
-  :init
-  ;; Set prefix for lsp-mode keybindings
-  (setq lsp-keymap-prefix "C-c c")
-
-  ;; Improve performance by increasing gc threshold and process read size
-  (setq gc-cons-threshold 100000000)          ; 100 MB
-  (setq read-process-output-max (* 10 1024 1024)) ; 10 MB
-
-  :custom
-  ;; Rust-specific configuration
-  (lsp-rust-analyzer-server-display-inlay-hints t)
-  (lsp-rust-analyzer-cargo-watch-command "clippy")
-
-  :hook
-  ((python-mode . lsp)
-   (vue-mode . lsp)
-   (rust-mode . lsp)
-   (js-mode . lsp))
-
-  :config
-  ;; General LSP configuration
-  (setq lsp-enable-which-key-integration t)
-  (setq lsp-headerline-breadcrumb-enable nil)
-  (setq lsp-signature-auto-activate nil)
-
-  ;; Python-specific configuration
-  (setq lsp-pylsp-plugins-mccabe-enabled nil)
-  (setq lsp-pylsp-plugins-pydocstyle-enabled nil)
-  (setq lsp-pylsp-plugins-pyflakes-enabled nil)
-  (setq lsp-pylsp-plugins-pylint-enabled nil)
-  (setq lsp-pylsp-plugins-autopep8-enabled t)
-
-  ;; Register a remote Python LSP client
-  (lsp-register-client
-    (make-lsp-client :new-connection (lsp-tramp-connection "pylsp")
-                     :major-modes '(python-mode)
-                     :remote? t
-                     :server-id 'pyls-remote)))
-
-(use-package lsp-ui
-  :hook (lsp-mode . lsp-ui-mode)
-  ;; :bind ("C-c c f" . lsp-ui-doc-focus-frame)
-  ;; :bind (:map mode-specific-map ("c d" . lsp-ui-doc-focus-frame))
-  :custom
-  (lsp-ui-doc-position 'bottom)
-  (lsp-ui-doc-show-with-cursor nil)
-  (lsp-ui-doc-show-with-mouse nil)
-  )
-
-(use-package lsp-ivy)
 
 (use-package yasnippet
 :ensure t
@@ -604,7 +550,6 @@
 
 (use-package typescript-mode
     :mode "\\.ts\\'"
-    :hook (typescript-mode . lsp-deferred)
     :config
     (setq typescript-indent-level 2))
 
@@ -614,22 +559,13 @@
 
 (defun py-local-keys()
   (local-set-key (kbd "C-c c i") 'py-isort-buffer)
-  (local-set-key (kbd "C-c c e") 'flycheck-list-errors)
+  (local-set-key (kbd "C-c c e") 'flymake-show-diagnostics-buffer)
   (local-set-key (kbd "<C-backspace>") 'my-backward-delete-word))
 
 (add-hook 'python-mode-hook 'py-local-keys)
 (add-hook 'python-mode-hook 'yas-minor-mode-on)
 
 (use-package py-yapf)
-
-;; (use-package pipenv
-  ;;     :hook (python-mode . pipenv-mode)
-  ;;     :init
-  ;;     (setq
-  ;;      pipenv-projectile-after-switch-function
-  ;;      #'pipenv-projectile-after-switch-extended))
-
-  ;; (add-hook 'python-mode-hook #'pipenv-mode)
 
 (use-package pyvenv
     :ensure t
@@ -645,14 +581,12 @@
                   (setq python-shell-interpreter (concat pyvenv-virtual-env "bin/python")))))
     (setq pyvenv-post-deactivate-hooks
           (list (lambda ()
-                  (setq python-shell-interpreter "python3")))))
-
-;;; Directory Local Variables
-;;; For more information see (info "(emacs) Directory Variables")
-
-;; ((python-mode . ((eval . (lsp-register-custom-settings
-;;                           '(("python.pythonPath" "/.../.venv/bin/python"
-;;                              "python.venvPath" "/.../.venv")))))))
+                  (setq python-shell-interpreter "python3"))))
+    ;; Auto-activate default virtualenv for Python files
+    (defun cfg/pyvenv-autoload ()
+      "Automatically activate python3.13 venv if not already active."
+      (unless pyvenv-virtual-env
+        (pyvenv-workon "python3.13"))))
 
 (with-eval-after-load 'projectile
   (defvar start-file-path (concat (projectile-project-root) "app.py")
@@ -681,74 +615,21 @@
 
 (add-hook 'python-mode-hook 'py-mode-specific-bindings)
 
-(use-package lsp-java
-  :init
-  (defun jmi/java-mode-config ()
-    (toggle-truncate-lines 1)
-    (setq lsp-java-jdt-download-url "https://download.eclipse.org/jdtls/milestones/0.57.0/jdt-language-server-0.57.0-202006172108.tar.gz")
-    (lsp))
-
-  :config
-  ;; Enable dap-java
-  (require 'dap-java)
-
-  ;; Support Lombok in our projects, among other things
-  (setq lsp-java-vmargs
-        (list "-noverify"
-              "-Xmx2G"
-              "-XX:+UseG1GC"
-              "-XX:+UseStringDeduplication"
-              (concat "-javaagent:" jmi/lombok-jar)
-              (concat "-Xbootclasspath/a:" jmi/lombok-jar))
-        lsp-file-watch-ignored
-        '(".idea" ".ensime_cache" ".eunit" "node_modules"
-          ".git" ".hg" ".fslckout" "_FOSSIL_"
-          ".bzr" "_darcs" ".tox" ".svn" ".stack-work"
-          "build")
-
-        lsp-java-import-order '["" "java" "javax" "#"]
-        ;; Don't organize imports on save
-        lsp-java-save-action-organize-imports nil
-
-        ;; Formatter profile
-        lsp-java-format-settings-url
-        (concat "file://" jmi/java-format-settings-file))
-
-  :hook (java-mode . jmi/java-mode-config)
-
-  :demand t
-  :after (lsp lsp-mode dap-mode jmi-init-platform-paths))
-  (add-hook 'java-mode-hook 'lsp-deferred)
-  (add-hook 'java-mode-hook 'yas-minor-mode-on)
-
 (use-package php-mode
   :ensure t
   )
 
 (use-package web-mode
-:mode
-  (
-   ".twig$"
-   ".hbs$"
-   ".html$"
-   ".blade.php$"
-   ".liquid$"
-   ".ts$"
-   )
-)
+  :mode ("\\.twig\\'"
+         "\\.hbs\\'"
+         "\\.html\\'"
+         "\\.blade\\.php\\'"
+         "\\.liquid\\'"))
 (use-package rainbow-mode)
 
 (use-package solidity-mode
   :config
   (setq solidity-comment-style 'slash))
-
-(use-package solidity-flycheck
-  :config
-  (setq solidity-flycheck-solc-checker-active t)
-  (setq solidity-flycheck-solium-checker-active t)
-  ;; (setq solidity-flycheck-chaining-error-level ...)
-  )
-(add-hook 'solidity-mode-hook 'flycheck-mode)
 
 (use-package company-solidity)
 
@@ -760,8 +641,7 @@
 (define-key rust-mode-map (kbd "C-c C-c") 'rust-run)
 
 (use-package company
-  :after lsp-mode
-  :hook (after-init-hook . global-company-mode)
+  :hook (after-init . global-company-mode)
   :custom
   (company-minimum-prefix-length 1)
   (company-idle-delay 0.1))
@@ -772,19 +652,6 @@
 (add-to-list 'company-backends '(company-capf company-dabbrev))
 (with-eval-after-load 'company
   (define-key company-mode-map (kbd "C-<tab>") 'company-complete))
-
-(use-package flycheck
-  :diminish flycheck-mode
-  :ensure t
-  :init
-  (setq flycheck-check-syntax-automatically '(save new-line)
-        flycheck-idle-change-delay 5.0
-        flycheck-display-errors-delay 0.9
-        flycheck-highlighting-mode 'symbols
-        flycheck-indication-mode 'left-fringe
-        flycheck-standard-error-navigation t
-        flycheck-deferred-syntax-check nil)
-  )
 
 (use-package treemacs
   :config
@@ -808,9 +675,12 @@
 
 (setq projectile-indexing-method 'alien) ;; native hybrid alien
 (setq projectile-sort-order 'recentf)
+(setq projectile-save-known-projects t)
+(setq projectile-known-projects-file
+      (expand-file-name "projectile-bookmarks.eld" user-emacs-directory))
 
-;; (global-set-key (kbd "C-x <left>") 'projectile-previous-project-buffer)
-;; (global-set-key (kbd "C-x <right>") 'projectile-next-project-buffer)
+(add-hook 'kill-emacs-hook #'projectile-save-known-projects)
+(add-hook 'emacs-startup-hook #'projectile-load-known-projects)
 
 (use-package magit
   :ensure t
@@ -852,24 +722,9 @@
 (use-package ibuffer
   :bind ("C-x C-b" . ibuffer))
 
-(use-package ibuffer-vc
-  :init
-  :config
-  (define-ibuffer-column icon
-    (:name "Icon" :inline t)
-    (all-the-icons-icon-for-mode 'major-mode)))
+(use-package ibuffer-vc)
 
 (with-eval-after-load 'ibuffer
-  ;; Display buffer icons on GUI
-  ;; (define-ibuffer-column icon (:name "  ")
-  ;;   (let ((icon (if (and (buffer-file-name)
-  ;;                        (all-the-icons-auto-mode-match?))
-  ;;                   (all-the-icons-icon-for-file (file-name-nondirectory (buffer-file-name)) :v-adjust -0.05)
-  ;;                 (all-the-icons-icon-for-mode major-mode :v-adjust -0.05))))
-  ;;     (if (symbolp icon)
-  ;;         (setq icon (all-the-icons-faicon "file-o" :face 'all-the-icons-dsilver :height 0.8 :v-adjust 0.0))
-  ;;       icon)))
-
   ;; Redefine size column to display human readable size
   (define-ibuffer-column size
     (:name "Size"
@@ -877,25 +732,11 @@
      :header-mouse-map ibuffer-size-header-map)
     (file-size-human-readable (buffer-size))))
 
- (use-package ibuffer-projectile
+(use-package ibuffer-projectile
   ;; Group ibuffer's list by project root
   :hook (ibuffer . ibuffer-projectile-set-filter-groups)
   :config
-  (setq ibuffer-projectile-prefix
-            (concat (all-the-icons-octicon
-                     "file-directory"
-                     :face ibuffer-filter-group-name-face
-                     :v-adjust -0.05)
-                    " "
-          "Project: ")))
-
-(use-package eyebrowse
-  :init  
-  (setq eyebrowse-keymap-prefix (kbd "C-c w"))
-  :ensure t
-  :config
-  (eyebrowse-mode t)
-  )
+  (setq ibuffer-projectile-prefix "Project: "))
 
 (use-package dockerfile-mode)
 (use-package docker-compose-mode)
@@ -991,15 +832,45 @@
           (t
            (error "no process at point!")))))
 
+(use-package eglot
+  :ensure nil  ; built-in
+  :hook ((python-mode . eglot-ensure)
+         (rust-mode . eglot-ensure)
+         (js-mode . eglot-ensure)
+         (typescript-mode . eglot-ensure)
+         (vue-mode . eglot-ensure))
+  :bind (:map eglot-mode-map
+         ("C-c c d" . xref-find-definitions)
+         ("C-c c r" . xref-find-references)
+         ("C-c c R" . eglot-rename)
+         ("C-c c a" . eglot-code-actions)
+         ("C-c c f" . eglot-format-buffer)
+         ("C-c c i" . eglot-find-implementation)
+         ("C-c c t" . eglot-find-typeDefinition)
+         ("C-c c h" . eldoc-doc-buffer))
+  :config
+  (setq eglot-autoshutdown t
+        eglot-events-buffer-size 0
+        eglot-sync-connect nil)
+  ;; Server programs
+  (add-to-list 'eglot-server-programs '(python-mode . ("pylsp")))
+  (add-to-list 'eglot-server-programs '(rust-mode . ("rust-analyzer"))))
+
+(use-package flymake-ruff
+  :ensure t
+  :hook (eglot-managed-mode . flymake-ruff-load))
+
 (use-package vterm
   :commands vterm
   :ensure t
   :config
-  (setq vterm-always-compile-module t)
-  (setq term-prompt-regexp "^[^#$%>\n]*[#$%>] *")  ;; Set this to match your custom shell prompt
-
-  ;;(setq vterm-shell "zsh")                       ;; Set this to customize the shell to launch
-  (setq vterm-max-scrollback 10000))
+  (setq vterm-always-compile-module t
+        vterm-max-scrollback 10000
+        vterm-timer-delay 0.01
+        term-prompt-regexp "^[^#$%>\n]*[#$%>] *")
+  ;; Wayland/pgtk optimization
+  (when (eq window-system 'pgtk)
+    (setq vterm-copy-mode-remove-fake-newlines t)))
 
 (when (eq system-type 'windows-nt)
   (setq explicit-shell-file-name "powershell.exe")
@@ -1070,6 +941,9 @@ If popup is focused, delete it."
          ("," . dired-clean-directory)
          ("." . dired-hide-dotfiles-mode))
 )
+
+(setq dired-dwim-target t)
+
 ;; ;; Make dired open in the same window when using RET or ^
 ;; (put 'dired-find-alternate-file 'disabled nil) ; disables warning
 ;; (define-key dired-mode-map (kbd "RET") 'dired-find-alternate-file) ; was dired-advertised-find-file
@@ -1119,44 +993,22 @@ If popup is focused, delete it."
 (setq auto-save-file-name-transforms
       `((".*" ,temporary-file-directory t)))
 
-(if (executable-find "hunspell") 
-    (progn 
-      (setq ispell-program-name "hunspell") 
-        (setq ispell-really-aspell nil) 
-        (setq ispell-really-hunspell t) 
-        (setq ispell-dictionary "en-ru")) ) 
+(when (executable-find "hunspell")
+  (setq ispell-program-name "hunspell"
+        ispell-really-aspell nil
+        ispell-really-hunspell t
+        ispell-dictionary "en-ru"))
 (setq default-major-mode 'text-mode)
-;; (dolist (hook '(text-mode-hook)) 
-;;   (add-hook hook (lambda () 
-;;                    (flyspell-mode 1))) )
 (global-set-key (kbd "C-c s") 'ispell)
 
 (use-package emojify
-  :hook (after-init . global-emojify-mode))
+  :hook ((org-mode markdown-mode git-commit-mode) . emojify-mode))
 
 (use-package elfeed)
 (use-package elfeed-goodies)
 (elfeed-goodies/setup)
 (setq elfeed-goodies/entry-pane-size 0.5)
 (global-set-key (kbd "C-c i") 'elfeed)
-
-(use-package osm
-  :bind (("C-c m h" . osm-home)
-         ("C-c m s" . osm-search)
-         ("C-c m v" . osm-server)
-         ("C-c m t" . osm-goto)
-         ("C-c m x" . osm-gpx-show)
-         ("C-c m j" . osm-bookmark-jump))
-
-  :custom
-  ;; Take a look at the customization group `osm' for more options.
-  (osm-server 'default) ;; Configure the tile server
-  (osm-copyright t)     ;; Display the copyright information
-
-  :init
-  ;; Load Org link support
-  (with-eval-after-load 'org
-    (require 'osm-ol)))
 
 (use-package dwim-shell-command
   :ensure t
@@ -1174,71 +1026,11 @@ If popup is focused, delete it."
    "exiftool '<<f>>'"
    :utils "exiftool")))
 
-(require 'request)
-
-(defun chatgpt-get-api-key ()
-  (let* ((file-contents (with-temp-buffer
-                              (insert-file-contents "~/.emacs.d/secrets.txt.gpg")
-                              (buffer-substring-no-properties (point-min) (point-max))))
-             (lines (split-string file-contents "\n" t))
-             (my-api-key-line (cl-find-if (lambda (line) (string-match-p "^emacs-chatgpt-api-key=" line)) lines))
-             (my-api-key-value (when my-api-key-line
-                                 (substring my-api-key-line (1+ (string-match "=" my-api-key-line))))))
-
-        (if my-api-key-value
-            my-api-key-value
-          (error "my-api-key not found in file"))))
-
-;; (defun chatgpt-extract-content-text (response-data)
-;;   "Extract content text from response-data."
-;;   (let ((choices (cdr (assoc 'choices response-data))))
-;;     (mapconcat (lambda (choice)
-;;                  (let ((message (cdr (assoc 'message choice))))
-;;                    (cdr (assoc 'content message))))
-;;                choices
-;;                "\n")))
-
-;; (defun chatgpt-send-message ()
-;;   "Send a message to ChatGPT and display response choices in a new buffer."
-;;   (interactive)
-;;   (let ((prompt (read-string "Enter message: ")))
-;;     (let ((chat-gpt-buffer (generate-new-buffer "*ChatGPT Response*")))
-;;       (set-window-buffer (split-window-right) chat-gpt-buffer)
-;;       (chatgpt-display-response prompt chat-gpt-buffer))))
-
-
-;; (defun chatgpt-display-response (prompt buffer)
-;;   "Send a prompt to ChatGPT and display response choices in BUFFER."
-;;   (with-current-buffer buffer
-;;     (markdown-mode)
-;;     (erase-buffer)
-;;     (let (
-;;       (other-window 1)
-;;       (insert "Prompt: \n=========\n")
-;;       (insert (concat prompt " \n\n"))
-;;       (insert "ChatGPT: \n=========\n")
-;;       (insert (chatgpt-extract-content-text (chatgpt-get-response prompt)))
-;;       (goto-char (point-max))
-;;       (message "Response displayed in new buffer.")))))
-
-
-;; (defun chatgpt-get-response (prompt)
-;;   "Get a response from ChatGPT for the given PROMPT."
-;;   (request-response-data
-;;    (request "https://api.openai.com/v1/chat/completions"
-;;      :type "POST"
-;;      :sync t
-;;      :headers `(("Content-Type" . "application/json")
-;;                 ("Authorization" . ,(concat "Bearer " (chatgpt-get-api-key))))
-;;      :data (json-encode `((messages . (((role . "user") (content . ,prompt))))
-;;                           (model . "gpt-3.5-turbo")
-;;                           (temperature . 0.6)))
-;;      :parser 'json-read)))
-
-(use-package gptel
-              :config
-              (setq gptel-api-key (chatgpt-get-api-key)))
-(global-set-key (kbd "C-c C-g") 'gptel-menu)
+(use-package claude-code-ide
+  :vc (:url "https://github.com/manzaltu/claude-code-ide.el" :rev :newest)
+  :bind ("C-c a" . claude-code-ide-menu) 
+  :config
+  (claude-code-ide-emacs-tools-setup)) ; Optionally enable Emacs MCP tools
 
 ;; Yes Or No y-or-p
  (defalias 'yes-or-no-p 'y-or-n-p)
@@ -1263,18 +1055,13 @@ If popup is focused, delete it."
      (global-so-long-mode 1)
      (setq bidi-inhibit-bpa t))
 
-;; dap an lsp additional
+;; dap additional
 (dap-register-debug-template "Docker Debug"
                              (list :type "python"
                                    :request "attach"
                                    :name "Docker Debug"
                                    :host "localhost"
                                    :port 5678))
-(lsp-register-client
- (make-lsp-client :new-connection (lsp-tramp-connection "pylsp")
-                  :major-modes '(python-mode)
-                  :remote? t
-                  :server-id 'pylsp-remote))
 ;; subprocess call
 (defun start-file-process-shell-command@around (start-file-process-shell-command name buffer &rest args)
   "Start a program in a subprocess.  Return the process object for it.
@@ -1286,8 +1073,11 @@ If popup is focused, delete it."
 (advice-add 'start-file-process-shell-command :around #'start-file-process-shell-command@around)
 (setq org-babel-python-command "python3")
 
-(defadvice projectile-project-root (around ignore-remote first activate)
-  (unless (file-remote-p default-directory) ad-do-it))
+;; Ignore remote directories for projectile
+(defun cfg/projectile-ignore-remote (orig-fun &rest args)
+  (unless (file-remote-p default-directory)
+    (apply orig-fun args)))
+(advice-add 'projectile-project-root :around #'cfg/projectile-ignore-remote)
 (setq projectile-mode-line "Projectile")
 
   ;; remove beep
@@ -1326,8 +1116,3 @@ If popup is focused, delete it."
  (global-set-key (kbd "<C-backspace>") 'my-backward-delete-word)
 ;; just one space to prevent global language change hotkey overrid
  (global-set-key (kbd "C-S-d") 'just-one-space)
-
-;; ;; Clean up lsp blacklist folders
-;; (setf (lsp-session-folders-blacklist (lsp-session)) nil)
-;; (lsp--persist-session (lsp-session))
-;; (setq counsel-tramp-custom-connections '(/ssh:trx|docker:docker_container:/))

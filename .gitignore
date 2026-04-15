@@ -17,3 +17,20 @@ workspace/*
 projects
 eln-cache/*
 secrets.txt.gpg
+
+# Generated from README.org
+init.el
+
+# Session files
+session.*
+
+# Package update tracking
+.last-package-update-day
+
+# Database files
+*.sqlite
+
+# Tramp and misc
+tramp
+recentf
+smex-items
