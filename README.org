@@ -35,6 +35,25 @@ Thanks to [[https://github.com/daviwil/emacs-from-scratch][dawivil]]
                            ("org" . "https://orgmode.org/elpa/")
                            ("elpa" . "https://elpa.gnu.org/packages/")))
 
+  ;; Windows early fixes
+  (when (eq system-type 'windows-nt)
+    (setq package-check-signature nil)
+    ;; Prefer UTF-8 for reading files (but not subprocesses -- that breaks Cyrillic paths)
+    (modify-coding-system-alist 'file "\\.md\\'" 'utf-8)
+    (modify-coding-system-alist 'file "\\.markdown\\'" 'utf-8)
+    ;; Add Git unix tools and Emacs bin (emacsclient) to PATH + exec-path
+    (dolist (dir (list "C:/Program Files/Git/usr/bin" invocation-directory))
+      (when (file-directory-p dir)
+        (add-to-list 'exec-path dir)
+        (setenv "PATH" (concat dir ";" (getenv "PATH")))))
+    ;; Start server so with-editor uses emacsclient instead of sh
+    ;; Use TCP mode + ASCII-safe auth dir to avoid Cyrillic username path mangling
+    (require 'server)
+    (setq server-use-tcp t
+          server-auth-dir "c:/emacs-server/")
+    (make-directory server-auth-dir t)
+    (unless (server-running-p) (server-start)))
+
   (package-initialize)
   (unless package-archive-contents
     (package-refresh-contents))
@@ -1149,6 +1168,17 @@ Pretty dockerfiles
 (use-package dockerfile-mode)
 (use-package docker-compose-mode)
 #+end_src
+** Markdown mode
+#+begin_src emacs-lisp
+  (use-package markdown-mode
+    :ensure t
+    :mode ("\\.md\\'" "\\.markdown\\'")
+    :custom
+    (markdown-header-scaling t)
+    (markdown-fontify-code-blocks-natively t)
+    :hook (markdown-mode . (lambda ()
+                             (setq-local buffer-file-coding-system 'utf-8-unix))))
+#+end_src
 ** JSON mode
 #+begin_src emacs-lisp
 (use-package json-mode)
@@ -1229,7 +1259,8 @@ Add without = to bash.rc (bash.bashrc for root) at the top of it to make tramp m
 #+end_src
 ** prettier
 #+begin_src emacs-lisp
-(use-package prettier)
+(use-package prettier
+  :defer t)
 #+end_src
 ** undo-tree
 #+begin_src emacs-lisp
@@ -1342,9 +1373,7 @@ Built-in LSP client for IDE features.
 
   (use-package flymake-ruff
     :ensure t
-    :hook (eglot-managed-mode . (lambda ()
-                                   (when (derived-mode-p 'python-mode 'python-ts-mode)
-                                     (flymake-ruff-load))))
+    :hook (eglot-managed-mode . flymake-ruff-load)
     :config
     (setq flymake-ruff-program-args
           `("--config" ,(expand-file-name "~/.config/ruff/ruff.toml"))))
@@ -1629,12 +1658,101 @@ Only enable in specific modes for better performance.
 * LLM
 ** Claude
 #+begin_src emacs-lisp
-(use-package claude-code-ide
-  :vc (:url "https://github.com/manzaltu/claude-code-ide.el" :rev :newest)
-  :bind ("C-c a" . claude-code-ide-menu) 
-  :config
-  (claude-code-ide-emacs-tools-setup)) ; Optionally enable Emacs MCP tools
-  #+end_src
+  (use-package claude-code-ide
+    :if (not (eq system-type 'windows-nt))
+    :vc (:url "https://github.com/manzaltu/claude-code-ide.el" :rev :newest)
+    :bind ("C-c a" . claude-code-ide-menu)
+    :config
+    (claude-code-ide-emacs-tools-setup))
+
+  ;; On Windows, package-vc fails to clone — use local copy instead
+  (use-package claude-code-ide
+    :if (eq system-type 'windows-nt)
+    :load-path "site-lisp/claude-code-ide"
+    :bind ("C-c a" . claude-code-ide-menu)
+    :config
+    (claude-code-ide-emacs-tools-setup))
+#+end_src
+* Windows Fixes
+Platform-specific fixes for Windows compatibility. These are wrapped in =(when (eq system-type 'windows-nt) ...)= so they are no-ops on Linux/macOS.
+
+** smex for counsel M-x history sorting
+On Linux, counsel-M-x sorts by recency out of the box, but on Windows =smex= needs to be explicitly installed to provide frequency/recency tracking.
+
+#+begin_src emacs-lisp
+  (when (eq system-type 'windows-nt)
+    (use-package smex
+      :ensure t
+      :config
+      (smex-initialize)))
+#+end_src
+
+** with-editor / magit commit fix
+=with-editor= passes =EMACS_SERVER_FILE= as an env var but does not add =--server-file== to the emacsclient CLI args. On Windows the env var gets lost through git's subprocess chain, emacsclient can't find the server, and falls back to the broken =sh -c 'printf ...'= sleeping editor. Fix: advise =with-editor--setup= to inject =--server-file== directly into =GIT_EDITOR=, and use an ASCII-safe =server-auth-dir= (set in Package System Setup above) to avoid Cyrillic path mangling.
+
+#+begin_src emacs-lisp
+  (when (eq system-type 'windows-nt)
+    (with-eval-after-load 'with-editor
+      (setq with-editor-emacsclient-executable
+            (expand-file-name "emacsclient.exe" invocation-directory))
+      ;; with-editor relies on EMACS_SERVER_FILE env var to reach emacsclient,
+      ;; but it gets lost in git's subprocess chain on Windows.
+      ;; Force --server-file directly into the editor command.
+      (defun cfg/with-editor-force-server-file (orig-fn &rest args)
+        (apply orig-fn args)
+        (when (and server-use-tcp with-editor-emacsclient-executable)
+          (let* ((server-file (expand-file-name server-name server-auth-dir))
+                 (editor (concat (shell-quote-argument with-editor-emacsclient-executable)
+                                 " --server-file="
+                                 (shell-quote-argument server-file))))
+            (push (concat "GIT_EDITOR=" editor) process-environment))))
+      (advice-add 'with-editor--setup :around #'cfg/with-editor-force-server-file)))
+#+end_src
+
+** eat terminal (vterm replacement)
+vterm requires native module compilation which fails on Windows. Use [[https://codeberg.org/akib/emacs-eat][eat]] as a pure Elisp terminal emulator instead, and set it as the backend for claude-code-ide.
+
+#+begin_src emacs-lisp
+  (when (eq system-type 'windows-nt)
+    (use-package eat
+      :commands eat
+      :ensure t
+      :config
+      (setq eat-term-scrollback-size 10000))
+    (with-eval-after-load 'claude-code-ide
+      (setq claude-code-ide-terminal-backend 'eat)))
+#+end_src
+
+** Org unicode fallbacks
+Org-mode unicode characters (ellipsis, superstar bullets) render incorrectly on Windows without proper font support. Override with safer alternatives.
+
+#+begin_src emacs-lisp
+  (when (eq system-type 'windows-nt)
+    (setq org-ellipsis " ..."))
+#+end_src
+
+** Claude Code CLI path
+On Windows, =~/.local/bin= is not in Emacs' =PATH= by default, so =claude-code-ide= cannot find the =claude= executable. Set the absolute path explicitly via =claude-code-ide-cli-path=.
+
+#+begin_src emacs-lisp
+  (when (eq system-type 'windows-nt)
+    (with-eval-after-load 'claude-code-ide
+      (setq claude-code-ide-cli-path (expand-file-name "~/.local/bin/claude"))))
+#+end_src
+
+** flymake-ruff Python-only restriction
+On Windows, flymake-ruff fires for all eglot-managed buffers. Restrict it to Python buffers only.
+
+#+begin_src emacs-lisp
+  (when (eq system-type 'windows-nt)
+    (with-eval-after-load 'flymake-ruff
+      (remove-hook 'eglot-managed-mode-hook #'flymake-ruff-load)
+      (add-hook 'eglot-managed-mode-hook
+                (lambda ()
+                  (when (derived-mode-p 'python-mode 'python-ts-mode)
+                    (flymake-ruff-load))))))
+#+end_src
+
 * Custom
 ** Some additional custom changes
 #+begin_src emacs-lisp
@@ -1663,12 +1781,13 @@ Only enable in specific modes for better performance.
    (setq bidi-inhibit-bpa t)
 
   ;; dap additional
-  (dap-register-debug-template "Docker Debug"
-                               (list :type "python"
-                                     :request "attach"
-                                     :name "Docker Debug"
-                                     :host "localhost"
-                                     :port 5678))
+  (with-eval-after-load 'dap-mode
+    (dap-register-debug-template "Docker Debug"
+                                 (list :type "python"
+                                       :request "attach"
+                                       :name "Docker Debug"
+                                       :host "localhost"
+                                       :port 5678)))
   ;; subprocess call
   (defun start-file-process-shell-command@around (start-file-process-shell-command name buffer &rest args)
     "Start a program in a subprocess.  Return the process object for it.

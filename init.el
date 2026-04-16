@@ -20,6 +20,25 @@
                          ("org" . "https://orgmode.org/elpa/")
                          ("elpa" . "https://elpa.gnu.org/packages/")))
 
+;; Windows early fixes
+(when (eq system-type 'windows-nt)
+  (setq package-check-signature nil)
+  ;; Prefer UTF-8 for reading files (but not subprocesses -- that breaks Cyrillic paths)
+  (modify-coding-system-alist 'file "\\.md\\'" 'utf-8)
+  (modify-coding-system-alist 'file "\\.markdown\\'" 'utf-8)
+  ;; Add Git unix tools and Emacs bin (emacsclient) to PATH + exec-path
+  (dolist (dir (list "C:/Program Files/Git/usr/bin" invocation-directory))
+    (when (file-directory-p dir)
+      (add-to-list 'exec-path dir)
+      (setenv "PATH" (concat dir ";" (getenv "PATH")))))
+  ;; Start server so with-editor uses emacsclient instead of sh
+  ;; Use TCP mode + ASCII-safe auth dir to avoid Cyrillic username path mangling
+  (require 'server)
+  (setq server-use-tcp t
+        server-auth-dir "c:/emacs-server/")
+  (make-directory server-auth-dir t)
+  (unless (server-running-p) (server-start)))
+
 (package-initialize)
 (unless package-archive-contents
   (package-refresh-contents))
@@ -837,6 +856,15 @@
 (use-package dockerfile-mode)
 (use-package docker-compose-mode)
 
+(use-package markdown-mode
+  :ensure t
+  :mode ("\\.md\\'" "\\.markdown\\'")
+  :custom
+  (markdown-header-scaling t)
+  (markdown-fontify-code-blocks-natively t)
+  :hook (markdown-mode . (lambda ()
+                           (setq-local buffer-file-coding-system 'utf-8-unix))))
+
 (use-package json-mode)
 
 (use-package move-text
@@ -884,7 +912,8 @@
   (setq imenu-list-focus-after-activation t))
 (global-set-key (kbd "C-c c l o") 'occur)
 
-(use-package prettier)
+(use-package prettier
+  :defer t)
 
 (use-package undo-tree
   :ensure t
@@ -1153,10 +1182,68 @@ If popup is focused, delete it."
    :utils "exiftool")))
 
 (use-package claude-code-ide
+  :if (not (eq system-type 'windows-nt))
   :vc (:url "https://github.com/manzaltu/claude-code-ide.el" :rev :newest)
-  :bind ("C-c a" . claude-code-ide-menu) 
+  :bind ("C-c a" . claude-code-ide-menu)
   :config
-  (claude-code-ide-emacs-tools-setup)) ; Optionally enable Emacs MCP tools
+  (claude-code-ide-emacs-tools-setup))
+
+;; On Windows, package-vc fails to clone — use local copy instead
+(use-package claude-code-ide
+  :if (eq system-type 'windows-nt)
+  :load-path "site-lisp/claude-code-ide"
+  :bind ("C-c a" . claude-code-ide-menu)
+  :config
+  (claude-code-ide-emacs-tools-setup))
+
+(when (eq system-type 'windows-nt)
+  (use-package smex
+    :ensure t
+    :config
+    (smex-initialize)))
+
+(when (eq system-type 'windows-nt)
+  (with-eval-after-load 'with-editor
+    (setq with-editor-emacsclient-executable
+          (expand-file-name "emacsclient.exe" invocation-directory))
+    ;; with-editor relies on EMACS_SERVER_FILE env var to reach emacsclient,
+    ;; but it gets lost in git's subprocess chain on Windows.
+    ;; Force --server-file directly into the editor command.
+    (defun cfg/with-editor-force-server-file (orig-fn &rest args)
+      (apply orig-fn args)
+      (when (and server-use-tcp with-editor-emacsclient-executable)
+        (let* ((server-file (expand-file-name server-name server-auth-dir))
+               (editor (concat (shell-quote-argument with-editor-emacsclient-executable)
+                               " --server-file="
+                               (shell-quote-argument server-file))))
+          (push (concat "GIT_EDITOR=" editor) process-environment))))
+    (advice-add 'with-editor--setup :around #'cfg/with-editor-force-server-file)))
+
+(when (eq system-type 'windows-nt)
+  (use-package eat
+    :commands eat
+    :ensure t
+    :config
+    (setq eat-term-scrollback-size 10000))
+  (with-eval-after-load 'claude-code-ide
+    (setq claude-code-ide-terminal-backend 'eat)))
+
+(when (eq system-type 'windows-nt)
+  (setq org-ellipsis " ...")
+  (with-eval-after-load 'org-superstar
+    (setq org-superstar-headline-bullets-list '("*" "-" "+" "-" "+"))))
+
+(when (eq system-type 'windows-nt)
+  (with-eval-after-load 'claude-code-ide
+    (setq claude-code-ide-cli-path (expand-file-name "~/.local/bin/claude"))))
+
+(when (eq system-type 'windows-nt)
+  (with-eval-after-load 'flymake-ruff
+    (remove-hook 'eglot-managed-mode-hook #'flymake-ruff-load)
+    (add-hook 'eglot-managed-mode-hook
+              (lambda ()
+                (when (derived-mode-p 'python-mode 'python-ts-mode)
+                  (flymake-ruff-load))))))
 
 ;; Yes Or No y-or-p
  (defalias 'yes-or-no-p 'y-or-n-p)
@@ -1183,12 +1270,13 @@ If popup is focused, delete it."
  (setq bidi-inhibit-bpa t)
 
 ;; dap additional
-(dap-register-debug-template "Docker Debug"
-                             (list :type "python"
-                                   :request "attach"
-                                   :name "Docker Debug"
-                                   :host "localhost"
-                                   :port 5678))
+(with-eval-after-load 'dap-mode
+  (dap-register-debug-template "Docker Debug"
+                               (list :type "python"
+                                     :request "attach"
+                                     :name "Docker Debug"
+                                     :host "localhost"
+                                     :port 5678)))
 ;; subprocess call
 (defun start-file-process-shell-command@around (start-file-process-shell-command name buffer &rest args)
   "Start a program in a subprocess.  Return the process object for it.
@@ -1243,3 +1331,15 @@ If popup is focused, delete it."
  (global-set-key (kbd "<C-backspace>") 'my-backward-delete-word)
 ;; just one space to prevent global language change hotkey overrid
  (global-set-key (kbd "C-S-d") 'just-one-space)
+(custom-set-variables
+ ;; custom-set-variables was added by Custom.
+ ;; If you edit it by hand, you could mess it up, so be careful.
+ ;; Your init file should contain only one such instance.
+ ;; If there is more than one, they won't work right.
+ '(package-selected-packages nil))
+(custom-set-faces
+ ;; custom-set-faces was added by Custom.
+ ;; If you edit it by hand, you could mess it up, so be careful.
+ ;; Your init file should contain only one such instance.
+ ;; If there is more than one, they won't work right.
+ )
